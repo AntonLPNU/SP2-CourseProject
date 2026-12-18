@@ -1,0 +1,6 @@
+MAINPROGRAM $pr
+DEFINE INT32 $a;
+BEGIN
+    $a ::= 1 + 2 * 3;
+    OUTPUTLN $a
+END

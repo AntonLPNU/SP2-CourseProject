@@ -1,0 +1,11 @@
+.vs/
+bin/
+obj/
+x64/
+*.user
+*.token
+*_tree.txt
+*_errors.txt
+*_V07/
+*.v07.lock
+__pycache__/

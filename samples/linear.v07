@@ -1,0 +1,12 @@
+## Лінійний алгоритм
+MAINPROGRAM $lin
+DEFINE INT32 $a, $b, $n; R32 $x, $y;
+BEGIN
+    INPUTLN $a, $b;
+    OUTPUTLN $a+$b, $a-$b, $a*$b, $a/$b, $a%$b;
+    ## n = 10*x. Обидва операнди n%100 мають тип INT32.
+    $n ::= ($a-$b)*100+($a+$b);
+    $x ::= $n/10;
+    $y ::= $x+($n%100)/10;
+    OUTPUTLN $x, $y
+END

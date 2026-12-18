@@ -1,0 +1,6 @@
+MAINPROGRAM $err
+DEFINE INT32 $a;
+BEGIN
+    $a ::= (1 + 2;
+    OUTPUTLN $a
+END

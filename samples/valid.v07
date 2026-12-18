@@ -1,0 +1,21 @@
+﻿MAINPROGRAM $app
+DEFINE INT32 $a, $i; R32 $x; BOOL $b;
+BEGIN
+    INPUTLN $a;
+    $x ::= -12.5 + 3 * $a / 2;
+    $a ::= $a % 3;
+    $b ::= $a LE 10 && $x GE 0.0;
+    OUTPUTLN "Привіт ## світе", $x, TRUE, $b;
+    IF !!$b && $x GE 0.0 || $a != 1 BEGIN
+        OUTPUTLN "Умова істинна";
+    END ELSE BEGIN
+        OUTPUTLN "Інша гілка";
+    END;
+    FOR $i ::= 1, 4 DO
+        OUTPUTLN $i;
+        IF $i == 3 BEGIN
+            BREAK;
+        END;
+    END;
+END
+## Коментар: кирилиця, пробіли і оператори % && == тут ігноруються

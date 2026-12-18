@@ -1,0 +1,9 @@
+## Буквальний запис формули з методички. Контроль семантичної помилки.
+MAINPROGRAM $lit
+DEFINE INT32 $a, $b; R32 $x, $y;
+BEGIN
+    INPUTLN $a, $b;
+    $x ::= ($a-$b)*10+($a+$b)/10;
+    $y ::= $x+$x%10;
+    OUTPUTLN $x, $y
+END

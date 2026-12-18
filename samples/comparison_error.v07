@@ -1,0 +1,7 @@
+MAINPROGRAM $cmp
+DEFINE INT32 $a, $b, $c;
+BEGIN
+    IF $a LE $b == $c BEGIN
+        OUTPUTLN $a
+    END
+END

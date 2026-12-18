@@ -1,0 +1,7 @@
+MAINPROGRAM $app
+DEFINE INT32 $a;
+BEGIN
+    $a ::= 42;
+    OUTPUTLN "кіт", "кіт", "", "A\nB", $a;
+    OUTPUTLN "Довгий рядок для перевірки ширини таблиці літералів."
+END

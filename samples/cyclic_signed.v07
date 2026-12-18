@@ -1,0 +1,24 @@
+## Циклічний алгоритм для цілих A < B
+MAINPROGRAM $cyc
+DEFINE INT32 $a, $b, $i, $j, $x, $m, $n;
+BEGIN
+    INPUTLN $a, $b;
+    FOR $i ::= $a, $b DO OUTPUTLN $i*$i END;
+    OUTPUTLN $b*$b;
+    ## Квадрати вже обчислено, тому модулі вміщаються в INT32.
+    $m ::= $a;
+    $n ::= $b;
+    IF !!($a GE 0) BEGIN $m ::= 0-$a END;
+    IF !!($b GE 0) BEGIN $n ::= 0-$b END;
+    $x ::= 0;
+    FOR $i ::= 0, $m DO
+        FOR $j ::= 0, $n DO
+            $x ::= $x+1
+        END
+    END;
+    ## За різних знаків змінюємо знак добутку.
+    IF !!($a GE 0) BEGIN $x ::= 0-$x END;
+    IF !!($b GE 0) BEGIN $x ::= 0-$x END;
+    OUTPUTLN $x
+END
+

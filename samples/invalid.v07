@@ -1,0 +1,11 @@
+﻿MAINPROGRAM $app
+DEFINE INT32 $a;
+BEGIN
+    $abcde ::= 12.3.4;
+    outputln $a;
+    $a ::= 7 @ 2;
+    OUTPUTLN "тест ## залишається всередині рядка";
+    OUTPUTLN "рядок не закритий
+    INPUTLN $a;
+    #
+END

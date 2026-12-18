@@ -1,0 +1,14 @@
+## Приклад із заданими типами INT32 та R32
+MAINPROGRAM $ctl
+DEFINE INT32 $a, $i; R32 $x;
+BEGIN
+    INPUTLN $a, $x;
+    FOR $i ::= 0, $a DO
+        IF !!($i LE 1) && ($x GE 0.0 || $i == 2) BEGIN
+            OUTPUTLN "Знайдено", $i, (1 + 2) * 3;
+            BREAK
+        END ELSE BEGIN
+            OUTPUTLN 1.2E-3
+        END
+    END
+END

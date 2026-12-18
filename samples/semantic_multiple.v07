@@ -1,0 +1,10 @@
+MAINPROGRAM $app
+DEFINE INT32 $a, $a; R32 $x; BOOL $b;
+BEGIN
+    IF 1 BEGIN OUTPUTLN $z END;
+    $a ::= TRUE;
+    $x ::= 1.5 % 2;
+    BREAK;
+    FOR $x ::= 1, 2.5 DO OUTPUTLN 10 END;
+    OUTPUTLN 2147483648, 1e9999
+END

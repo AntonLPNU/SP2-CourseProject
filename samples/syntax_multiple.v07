@@ -1,0 +1,8 @@
+MAINPROGRAM $app
+DEFINE INT32 $a;
+BEGIN
+    $a ::= ;
+    OUTPUTLN 10;
+    INPUTLN , $a;
+    OUTPUTLN 20
+END
