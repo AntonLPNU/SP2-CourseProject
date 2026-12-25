@@ -3,10 +3,16 @@ MAINPROGRAM $lin
 DEFINE INT32 $a, $b, $n; R32 $x, $y;
 BEGIN
     INPUTLN $a, $b;
-    OUTPUTLN $a+$b, $a-$b, $a*$b, $a/$b, $a%$b;
-    ## n = 10*x. Обидва операнди n%100 мають тип INT32.
+    OUTPUTLN "A + B =", $a+$b;
+    OUTPUTLN "A - B =", $a-$b;
+    OUTPUTLN "A * B =", $a*$b;
+    OUTPUTLN "A / B =", $a/$b;
+    OUTPUTLN "A % B =", $a%$b;
+    ## X = (A-B)*10 + (A+B)/10. Ціле N = 10*X, бо операція % потребує INT32.
     $n ::= ($a-$b)*100+($a+$b);
     $x ::= $n/10;
-    $y ::= $x+($n%100)/10;
-    OUTPUTLN $x, $y
+    ## Y = X + X%10 = (N + N%100)/10
+    $y ::= ($n+$n%100)/10;
+    OUTPUTLN "X =", $x;
+    OUTPUTLN "Y =", $y
 END

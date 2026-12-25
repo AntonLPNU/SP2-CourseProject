@@ -1,5 +1,8 @@
-// Курсовий проєкт з системного програмування. Транслятор V07.
-// Волос Антон Володимирович, КІ-304. Версія від 01.12.2026.
+// Тема курсового проєкту: «Розробка системних програмних модулів
+// та компонент систем програмування». Транслятор вхідної мови V07.
+// Модуль: інтерфейс лексичного аналізатора, структури лексем і таблиць.
+// Автор: Волос Антон Володимирович, група КІ-304.
+// Дата створення: 01.12.2026. Остання зміна: 25.12.2026.
 
 #pragma once
 
@@ -11,9 +14,8 @@
 #include <variant>
 #include <vector>
 
-// Коди лексичних класів використовуються у таблиці лексем.
-// Числові значення Kind виводяться у стовпці «Код».
-// Порядок елементів визначає коди, наведені у звіті.
+// Коди лексичних класів від 1 до 38. Їх видно у стовпці «Код» таблиці лексем.
+// Новий клас додають у кінець, щоб не змінити наявні коди.
 enum class Kind : int
 {
     MainProgram = 1, Define, Begin, End, InputLn, OutputLn, If, Else, For, Do, Break,
@@ -26,38 +28,40 @@ enum class Kind : int
 // Числовий атрибут у пам’яті для наступної фази.
 using NumericValue = std::variant<std::monostate, std::int32_t, float>;
 
-// Дані про одну лексему: її місце у файлі, клас, запис і атрибут.
+// Рядок таблиці лексем.
 struct Token
 {
+    // Координати першого символу, відлік від 1.
     std::size_t line;
     std::size_t column;
     Kind kind;
-    // Імена й рядкові літерали подаються як @IDn та @LITn.
+    // Запис із вхідного файла. Для рядкового літерала порожній: його текст є в пулі.
     std::string lexeme;
+    // @IDn для імені, @LITn для рядка, десятковий запис для числа, інакше порожньо.
     std::string attribute;
+    // Машинне значення числа. Порожнє, якщо число не вміщується у свій тип.
     NumericValue numericValue;
-    // Номер запису від 0 у таблиці імен або дескрипторів літералів.
+    // Номер запису від 0 у таблиці імен або в таблиці літералів.
     std::optional<std::size_t> tableIndex;
 };
 
-// Рядки таблиці імен та таблиці літералів.
+// Рядок таблиці імен. Вид і тип імені визначає семантичний аналізатор.
 struct NamedValue
 {
-    std::string code;
-    std::string value;
-    std::size_t firstLine;
-    std::size_t occurrences;
-    // Ці поля заповнює наступна фаза, коли розпізнає оголошення.
-    std::optional<Kind> declaredType;
-    std::optional<std::size_t> declarationLine;
-};
-struct LiteralDescriptor
-{
-    std::size_t offset;
-    std::size_t byteLength;
+    std::string code;        // IDn, де n є номером запису від 1.
+    std::string value;       // Повне ім’я разом із символом '$'.
+    std::size_t firstLine;   // Рядок першої появи.
+    std::size_t occurrences; // Кількість появ у програмі.
 };
 
-// Пояснення однієї лексичної помилки.
+// Рядок таблиці літералів. Сам текст міститься у спільному пулі.
+struct LiteralDescriptor
+{
+    std::size_t offset;      // Зміщення першого байта від початку пулу.
+    std::size_t byteLength;  // Довжина в байтах UTF-8.
+};
+
+// Повідомлення про помилку. Його використовують усі три фази аналізу.
 struct Diagnostic { std::size_t line; std::size_t column; std::string lexeme; std::string message; };
 
 // Результат роботи саме лексичного аналізатора.
@@ -71,7 +75,7 @@ struct AnalysisResult
     std::vector<Diagnostic> diagnostics;
     std::size_t eofLine, eofColumn;
 
-    // Повертає представлення байтів за дескриптором без копіювання.
+    // Повертає текст літерала за номером його запису без копіювання.
     std::string_view literalText(std::size_t index) const
     {
         const auto& literal = literals.at(index);
@@ -79,6 +83,7 @@ struct AnalysisResult
     }
 };
 
+// Повертає українську назву лексичного класу.
 std::string kindName(Kind kind);
 // Аналізує весь текст. Помилкові фрагменти зберігає
 // як Unknown і додає пояснення до diagnostics.

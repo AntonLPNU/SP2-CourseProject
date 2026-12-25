@@ -1,5 +1,8 @@
-// Курсовий проєкт з системного програмування. Транслятор V07.
-// Волос Антон Володимирович, КІ-304. Версія від 01.12.2026.
+// Тема курсового проєкту: «Розробка системних програмних модулів
+// та компонент систем програмування». Транслятор вхідної мови V07.
+// Модуль: виклик MSBuild і MSVC для згенерованої програми.
+// Автор: Волос Антон Володимирович, група КІ-304.
+// Дата створення: 01.12.2026. Остання зміна: 25.12.2026.
 
 #define NOMINMAX
 #include <Windows.h>
@@ -19,6 +22,7 @@ namespace
 {
 using Path = std::filesystem::path;
 
+// Шаблон проєкту MSBuild для одного файла program.c.
 constexpr std::string_view project = R"XML(<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
@@ -54,18 +58,17 @@ constexpr std::string_view project = R"XML(<?xml version="1.0" encoding="utf-8"?
 </Project>
 )XML";
 
+// Власник дескриптора Windows. Закриває його під час виходу з області видимості.
 struct Handle
 {
     HANDLE value;
-    // Приймає володіння дескриптором Windows.
     explicit Handle(HANDLE handle) : value(handle) {}
     Handle(const Handle&) = delete;
     Handle& operator=(const Handle&) = delete;
-    // Закриває коректний дескриптор при виході з області видимості.
     ~Handle() { if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value); }
 };
 
-// Читає параметр середовища у широких символах.
+// Читає змінну середовища. Якщо її немає, повертає порожній рядок.
 std::wstring environment(const wchar_t* name)
 {
     const DWORD length = GetEnvironmentVariableW(name, nullptr, 0);
@@ -79,6 +82,7 @@ std::wstring environment(const wchar_t* name)
     return value;
 }
 
+// Бере аргумент у лапки за правилами командного рядка Windows.
 // Аргументи передаються CreateProcessW без командного інтерпретатора.
 std::wstring quoted(const std::wstring& argument)
 {
@@ -99,7 +103,7 @@ std::wstring quoted(const std::wstring& argument)
     return result + L'"';
 }
 
-// Запускає процес, очікує завершення й повертає його код.
+// Запускає програму, записує її вивід у журнал і повертає код завершення.
 DWORD run(const Path& exe, const std::vector<std::wstring>& args,
           const Path& directory, const Path& log)
 {
@@ -131,7 +135,7 @@ DWORD run(const Path& exe, const std::vector<std::wstring>& args,
     return status;
 }
 
-// Визначає шлях до MSBuild з урахуванням V07_MSBUILD.
+// Знаходить MSBuild.exe: спочатку за V07_MSBUILD, потім через vswhere.
 Path msbuild(const Path& directory)
 {
     const auto overridePath = environment(L"V07_MSBUILD");
@@ -165,7 +169,7 @@ Path msbuild(const Path& directory)
     throw std::runtime_error("Не знайдено MSBuild з компонентами C/C++. Установіть їх або задайте V07_MSBUILD.");
 }
 
-// Підбирає встановлений набір інструментів Visual C++.
+// Обирає найновіший установлений набір інструментів MSVC для x64.
 std::wstring platformToolset(const Path& build)
 {
     const auto targets = build.parent_path().parent_path().parent_path() / L"Microsoft/VC";
@@ -191,7 +195,7 @@ std::wstring platformToolset(const Path& build)
 }
 }
 
-// Видаляє відомі результати лише у перевіреній папці збірки.
+// Видаляє попередні продукти збірки. Папку без позначки транслятора не чіпає.
 void clearBuildResults(const std::filesystem::path& directory, const std::filesystem::path& namedExecutable)
 {
     namespace fs = std::filesystem;
@@ -243,7 +247,7 @@ void clearBuildResults(const std::filesystem::path& directory, const std::filesy
             fs::remove(path);
 }
 
-// Створює проєкт для C і підтверджує наявність OBJ та EXE.
+// Створює проєкт, запускає MSBuild і перевіряє наявність результатів.
 bool compileGeneratedC(const std::filesystem::path& directory)
 {
     const auto projectFile = directory / L"program.vcxproj";

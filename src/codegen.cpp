@@ -1,5 +1,8 @@
-// Курсовий проєкт з системного програмування. Транслятор V07.
-// Волос Антон Володимирович, КІ-304. Версія від 01.12.2026.
+// Тема курсового проєкту: «Розробка системних програмних модулів
+// та компонент систем програмування». Транслятор вхідної мови V07.
+// Модуль: генератор коду мовою C за деревом розбору.
+// Автор: Волос Антон Володимирович, група КІ-304.
+// Дата створення: 01.12.2026. Остання зміна: 25.12.2026.
 
 #include "codegen.h"
 
@@ -18,6 +21,7 @@ using Index = std::size_t;
 using T = ValueType;
 using K = Kind;
 
+// Незмінна частина кожної згенерованої програми: заголовки та допоміжні функції.
 constexpr std::string_view runtime = R"C(// Код C, згенерований транслятором V07. Волос А. В., 2026.
 #include <ctype.h>
 #include <errno.h>
@@ -32,14 +36,14 @@ constexpr std::string_view runtime = R"C(// Код C, згенерований �
 #include <windows.h>
 #endif
 
-// Перевірки у виконуваній програмі повідомляють номер рядка V07.
+// Повідомляє про помилку з номером рядка програми V07 і завершує роботу.
 static void v07_error(unsigned long long line, const char *message)
 {
     fprintf(stderr, "Помилка виконання V07, рядок %llu: %s\n", line, message);
     exit(EXIT_FAILURE);
 }
 
-// Перевіряє діапазон перед звуженням проміжного INT64.
+// Перевіряє, що цілий результат вміщується в INT32.
 static int32_t v07_int(int64_t value, unsigned long long line)
 {
     if (value < INT32_MIN || value > INT32_MAX)
@@ -47,7 +51,7 @@ static int32_t v07_int(int64_t value, unsigned long long line)
     return (int32_t)value;
 }
 
-// Відхиляє нескінченність і NaN після дій над R32.
+// Перевіряє, що дійсний результат є скінченним числом R32.
 static float v07_real(float value, unsigned long long line)
 {
     if (!isfinite(value))
@@ -55,7 +59,7 @@ static float v07_real(float value, unsigned long long line)
     return value;
 }
 
-// Перевіряє дільник перед дійсним діленням.
+// Ділення з перевіркою дільника. Результат завжди має тип R32.
 static float v07_div(float a, float b, unsigned long long line)
 {
     if (b == 0.0f)
@@ -63,7 +67,7 @@ static float v07_div(float a, float b, unsigned long long line)
     return v07_real(a / b, line);
 }
 
-// Розширює операнди до 64 біт, щоб INT32_MIN % -1 давав нуль.
+// Остача від ділення. Знак результату збігається зі знаком діленого.
 static int32_t v07_mod(int32_t a, int32_t b, unsigned long long line)
 {
     if (b == 0)
@@ -71,7 +75,21 @@ static int32_t v07_mod(int32_t a, int32_t b, unsigned long long line)
     return (int32_t)((int64_t)a % b);
 }
 
-// INPUTLN читає по одному розділеному пробільними символами значенню.
+// Друкує R32 найменшою кількістю цифр, з якої відновлюється те саме значення.
+static void v07_print_real(float value)
+{
+    char text[32];
+    int digits;
+    for (digits = 6; digits <= 9; ++digits)
+    {
+        snprintf(text, sizeof text, "%.*g", digits, (double)value);
+        if (strtof(text, NULL) == value)
+            break;
+    }
+    fputs(text, stdout);
+}
+
+// Читає одне значення до пробільного символу або кінця вводу.
 static void v07_read(char token[128], unsigned long long line)
 {
     int ch;
@@ -89,7 +107,7 @@ static void v07_read(char token[128], unsigned long long line)
     token[size] = '\0';
 }
 
-// Перевіряє весь введений запис і межі INT32.
+// Читає значення INT32.
 static int32_t v07_read_int(unsigned long long line)
 {
     char token[128], *end;
@@ -102,7 +120,7 @@ static int32_t v07_read_int(unsigned long long line)
     return (int32_t)value;
 }
 
-// Зчитує скінченне число одинарної точності.
+// Читає скінченне значення R32.
 static float v07_read_real(unsigned long long line)
 {
     char token[128], *end;
@@ -115,7 +133,7 @@ static float v07_read_real(unsigned long long line)
     return value;
 }
 
-// Приймає лише логічні константи мови.
+// Читає TRUE або FALSE.
 static bool v07_read_bool(unsigned long long line)
 {
     char token[128];
@@ -126,7 +144,7 @@ static bool v07_read_bool(unsigned long long line)
     return false;
 }
 
-// Точка входу згенерованої програми.
+// Тіло програми V07.
 int main(void)
 {
 #ifdef _WIN32
@@ -134,7 +152,7 @@ int main(void)
 #endif
 )C";
 
-// Зіставляє семантичний тип V07 з типом C.
+// Повертає тип C для типу V07.
 const char* cType(T type)
 {
     switch (type)
@@ -146,7 +164,7 @@ const char* cType(T type)
     }
 }
 
-// Формує константу float з незалежною від локалі крапкою.
+// Записує дійсну константу C. Дев’ять значущих цифр точно зберігають float.
 std::string realConstant(float number)
 {
     std::ostringstream text;
@@ -155,13 +173,19 @@ std::string realConstant(float number)
     return text.str();
 }
 
-// Кожний байт кодується окремо. Навіть NUL, лапки й перенос рядка
-// зберігають своє значення та не потрапляють до синтаксису C.
+// Записує текст як рядкову константу C. Друковані символи ASCII лишає без змін.
+// Решту байтів, лапки, зворотну риску та знак питання записує трьома
+// вісімковими цифрами, тому вони не змінюють синтаксис C.
 std::string cString(std::string_view value)
 {
     std::string result = "\"";
     for (unsigned char c : value)
     {
+        if (c >= 0x20 && c < 0x7F && c != '"' && c != '\\' && c != '?')
+        {
+            result += static_cast<char>(c);
+            continue;
+        }
         result += '\\';
         result += static_cast<char>('0' + (c >> 6));
         result += static_cast<char>('0' + ((c >> 3) & 7));
@@ -170,16 +194,18 @@ std::string cString(std::string_view value)
     return result + '"';
 }
 
+// Готовий операнд: тип V07 і вираз C, який дає його значення.
 struct Value { T type; std::string text; };
 
+// Перетворює дерево на лінійну послідовність команд C з мітками.
 class Generator
 {
 public:
-    // Зберігає посилання на дані аналізу та потік вихідного коду.
+    // Приймає результати трьох попередніх фаз.
     Generator(std::ostream& out, const AnalysisResult& input, const ParseResult& syntax, const SemanticResult& semantic)
         : out_(out), input_(input), syntax_(syntax), semantic_(semantic) {}
 
-    // Записує пролог і оголошення, потім виконує відкладені дії тіла.
+    // Записує всю програму: оголошення змінних, тіло та завершення.
     void run()
     {
         out_ << runtime;
@@ -189,7 +215,8 @@ public:
             {
                 const auto kind = input_.tokens[*declaration].kind;
                 const auto type = kind == K::Int32 ? T::Int32 : kind == K::R32 ? T::R32 : T::Bool;
-                line(std::string(cType(type)) + " v_" + input_.identifiers[id].code + " = 0;");
+                line(std::string(cType(type)) + " v_" + input_.identifiers[id].code + " = 0; // " +
+                     input_.identifiers[id].value);
             }
         }
         emitStatement(syntax_.nodes[*syntax_.root].children.back(), 0);
@@ -208,24 +235,28 @@ private:
     const AnalysisResult& input_;
     const ParseResult& syntax_;
     const SemanticResult& semantic_;
+    // Відкладені дії. Остання додана дія виконується першою.
     std::vector<std::function<void()>> statements_;
-    Index nextName_ = 0;
-    Index nextLabel_ = 1;
+    Index nextName_ = 0;   // Номер наступної тимчасової змінної.
+    Index nextLabel_ = 1;  // Номер наступної мітки. Нуль означає «поза циклом».
 
-    // Виводить один рядок усередині main.
+    // Записує один рядок C з відступом.
     void line(const std::string& text) { out_ << "    " << text << '\n'; }
-    // Повертає унікальну мітку за її порядковим номером.
+    // Складає ім’я мітки.
     static std::string label(Index n) { return "v07_label_" + std::to_string(n); }
-    // Оголошує мітку, після якої допустиме оголошення змінної.
+    // Ставить мітку в поточному місці програми.
     void mark(Index n) { out_ << label(n) << ": ;\n"; }
-    // Відновлює токен за індексом листка.
+    // Повертає лексему листка дерева.
     const Token& token(Index n) const { return input_.tokens[syntax_.nodes[n].token]; }
-    // Переносить атрибут імені в простір імен згенерованих змінних.
-    static std::string variable(const Token& t) { return "v_" + t.attribute; }
-    // Форматує номер рядка для діагностик під час виконання.
+    // Складає ім’я змінної C, наприклад v_ID2. Воно не збігається зі словами мови C.
+    std::string variable(const Token& t) const
+    {
+        return "v_" + input_.identifiers[t.tableIndex.value()].code;
+    }
+    // Повертає номер рядка V07 для повідомлень під час виконання.
     static std::string lineNo(const Token& t) { return std::to_string(t.line); }
 
-    // Оголошує тимчасову змінну та повертає пару типу й імені.
+    // Зберігає вираз у новій тимчасовій змінній.
     Value temp(T type, const std::string& expression)
     {
         std::string name = "v07_tmp_" + std::to_string(nextName_++);
@@ -233,12 +264,10 @@ private:
         return {type, std::move(name)};
     }
 
-    // Лівий операнд уже готовий. Для короткого замикання його значення
-    // стає результатом, якщо перехід обходить обчислення правого операнда.
-    // Розпізнає операції з коротким замиканням.
+    // Чи потребує операція короткого замикання.
     static bool logical(K kind) { return kind == K::LogicalAnd || kind == K::LogicalOr; }
 
-    // Генерує числову операцію або порівняння над готовими значеннями.
+    // Створює команду для бінарної операції над готовими операндами.
     Value binary(const Token& op, const Value& left, const Value& right)
     {
         std::string sign = op.lexeme;
@@ -255,7 +284,7 @@ private:
         return temp(T::Int32, "v07_int((int64_t)" + left.text + " " + sign + " " + right.text + ", " + lineNo(op) + ")");
     }
 
-    // Застосовує префікси від найближчого до операнда.
+    // Застосовує унарні знаки від найближчого до операнда.
     Value unary(const std::vector<Index>& children, Value value)
     {
         for (Index i = children.size() - 1; i != 0;)
@@ -273,7 +302,7 @@ private:
         return value;
     }
 
-    // Перетворює токен імені або константи на операнд C.
+    // Перетворює ім’я або константу на операнд C.
     Value leaf(Index n) const
     {
         const auto type = semantic_.types[n];
@@ -292,7 +321,8 @@ private:
         }
     }
 
-    // Обчислює вираз явними стеками дій і значень.
+    // Генерує обчислення виразу та повертає його значення.
+    // Дерево обходить за стеком завдань, проміжні значення тримає в другому стеку.
     Value expression(Index root)
     {
         enum class Action { Visit, Unary, Binary, LogicalStart, LogicalEnd };
@@ -337,6 +367,7 @@ private:
                 values.back() = unary(c, std::move(values.back()));
                 break;
             case Action::LogicalStart:
+                // Ліве значення стає результатом, якщо перехід обходить правий операнд.
                 values.back() = temp(T::Bool, values.back().text);
                 line(std::string("if (") + (token(n).kind == K::LogicalAnd ? "!" : "") +
                     values.back().text + ") goto " + label(task.target) + ";");
@@ -359,7 +390,7 @@ private:
         return std::move(values.back());
     }
 
-    // Виводить послідовність значень з урахуванням типів та довжин рядків.
+    // OUTPUTLN: друкує елементи через пробіл і завершує рядок.
     void emitOutput(const std::vector<Index>& children)
     {
         // Об’єкти виводяться по черзі, між ними записується пробіл.
@@ -384,14 +415,14 @@ private:
             {
                 const auto v = expression(node);
                 if (v.type == T::Int32) line("printf(\"%\" PRId32, " + v.text + ");");
-                if (v.type == T::R32) line("printf(\"%.9g\", (double)" + v.text + ");");
+                if (v.type == T::R32) line("v07_print_real(" + v.text + ");");
                 if (v.type == T::Bool) line("fputs(" + v.text + " ? \"TRUE\" : \"FALSE\", stdout);");
             }
         }
         line("putchar('\\n');");
     }
 
-    // Вибирає функцію читання за типом кожного імені.
+    // INPUTLN: для кожного імені викликає читання відповідного типу.
     void emitInput(const std::vector<Index>& children)
     {
         for (Index id : syntax_.nodes[children[1]].children)
@@ -404,7 +435,7 @@ private:
         }
     }
 
-    // Зберігає мітку зовнішнього циклу в обох гілках IF.
+    // IF: умовний перехід на другу гілку або на кінець конструкції.
     void emitIf(const std::vector<Index>& children, Index exitLoop)
     {
         const auto condition = expression(children[1]);
@@ -425,7 +456,7 @@ private:
         emitStatement(children[2], exitLoop);
     }
 
-    // Обчислює межі один раз і створює мітку для BREAK.
+    // FOR: мітка початку, перевірка межі, тіло, збільшення лічильника.
     void emitFor(const std::vector<Index>& children)
     {
         // Початок і кінець обчислюються одноразово. Прихований лічильник
@@ -446,7 +477,7 @@ private:
         emitStatement(children[7], after);
     }
 
-    // Планує дії у зворотному порядку для виконання зі стека.
+    // Планує генерацію оператора. exitLoop є міткою виходу з найближчого циклу.
     void emitStatement(Index node, Index exitLoop)
     {
         // Майбутні дії зберігаються у векторі. Глибина конструкцій V07
@@ -454,6 +485,9 @@ private:
         statements_.push_back([this, node, exitLoop] {
             const auto& item = syntax_.nodes[node];
             const auto& c = item.children;
+            // Коментар пов’язує команди C з рядком програми V07.
+            if (item.role != SyntaxRole::Other)
+                line("// Рядок V07: " + lineNo(token(c[0])));
             switch (item.role)
             {
             case SyntaxRole::Assignment:
@@ -476,7 +510,7 @@ private:
 };
 }
 
-// Запускає генерацію після успішних перевірок типів.
+// Запускає генерацію коду.
 void generateC(std::ostream& out, const AnalysisResult& input, const ParseResult& syntax,
                const SemanticResult& semantic)
 {

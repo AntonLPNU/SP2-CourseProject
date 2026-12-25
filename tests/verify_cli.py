@@ -70,5 +70,7 @@ with TemporaryDirectory(prefix="Перевірка інтерфейсу V07 ") a
         safe = run("--input",source.name,"--output","чужа")
         assert safe.returncode == 1 and (unowned/"program.c").read_bytes() == b"private"
         assert run("--short", data=b"\n").returncode == 0
+        absent = run("--input",source.name,"--output","немає/результат")
+        assert absent.returncode == 1 and "Виберіть наявну папку" in absent.stderr.decode()
         print(f"{build}: empty statement, named results, repeated launch, failed rerun, prompts, help and path guards verified")
 

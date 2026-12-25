@@ -3,16 +3,21 @@ MAINPROGRAM $br
 DEFINE INT32 $a, $b, $c;
 BEGIN
     INPUTLN $a, $b, $c;
+    ## Найбільше з трьох чисел, вкладені умовні оператори
     IF $a GE $b BEGIN
-        IF $a GE $c BEGIN OUTPUTLN $a END ELSE BEGIN OUTPUTLN $c END
+        IF $a GE $c BEGIN OUTPUTLN "Найбільше:", $a END
+        ELSE BEGIN OUTPUTLN "Найбільше:", $c END
     END ELSE BEGIN
-        IF $b GE $c BEGIN OUTPUTLN $b END ELSE BEGIN OUTPUTLN $c END
+        IF $b GE $c BEGIN OUTPUTLN "Найбільше:", $b END
+        ELSE BEGIN OUTPUTLN "Найбільше:", $c END
     END;
+    ## 1, якщо всі числа однакові
     IF ($a == $b) && ($a == $c) && ($b == $c)
         BEGIN OUTPUTLN 1 END ELSE BEGIN OUTPUTLN 0 END;
+    ## -1, якщо є від'ємне число. A < 0 записано як !!(A GE 0)
     IF !!($a GE 0) || !!($b GE 0) || !!($c GE 0)
         BEGIN OUTPUTLN -1 END ELSE BEGIN OUTPUTLN 0 END;
-    ## Строга умова A > B+C за текстом завдання.
+    ## 10, якщо A більше за B + C (строга умова)
     IF !!($a LE ($b+$c))
         BEGIN OUTPUTLN 10 END ELSE BEGIN OUTPUTLN 0 END
 END

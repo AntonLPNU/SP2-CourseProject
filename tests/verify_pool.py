@@ -35,7 +35,7 @@ with TemporaryDirectory(prefix="V07 pool verification ") as folder:
                 assert result.returncode == 0, result.stdout.decode()
                 token = (path/"test.token").read_text(encoding="utf-8")
                 table = lines_between(token)
-                assert table[0] == ("Код","Зміщення, байт","Довжина, байт","Перегляд значення")
+                assert table[0] == ("Код","Зміщення, байт","Довжина, байт","Початок значення")
                 samples = (first,"","A\nB",last) if name=="basic" else ("","A\0B",long,"\t")
                 offset = 0
                 for i,(item, txt) in enumerate(zip(table[1:],samples),1):
@@ -43,8 +43,8 @@ with TemporaryDirectory(prefix="V07 pool verification ") as folder:
                     assert item[:3] == (f"@LIT{i}",str(offset),str(length)), item
                     offset += length
                 assert len(table) == len(samples) + 1
-                assert f"Пул рядків UTF-8: {offset} байт, 4" in token
-                assert "..." in table[-1 if name=="basic" else -2][-1]
+                assert f"Пул рядків UTF-8: {offset} байт. Унікальних літералів: 4." in token
+                assert table[-1 if name=="basic" else -2][-1].endswith('"...')
                 before = token.split("=== ТАБЛИЦЯ ІМЕН ===")[0]
                 pair = ('"кіт"', '@LIT1') if name=="basic" else ('"A\\0B"', '@LIT2')
                 assert len(re.findall(r"\|\s*" + re.escape(pair[0]) + r"\s*\|[^\n]*\|\s*" + pair[1] + r"\s*\|",before)) == 2

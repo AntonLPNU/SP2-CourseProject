@@ -1,7 +1,11 @@
-// Курсовий проєкт з системного програмування. Транслятор V07.
-// Волос Антон Володимирович, КІ-304. Версія від 01.12.2026.
+// Тема курсового проєкту: «Розробка системних програмних модулів
+// та компонент систем програмування». Транслятор вхідної мови V07.
+// Модуль: синтаксичний аналізатор, низхідний розбір із явними стеками.
+// Автор: Волос Антон Володимирович, група КІ-304.
+// Дата створення: 01.12.2026. Остання зміна: 25.12.2026.
 
 #include "parser.h"
+#include "results_display.h"
 
 #include <algorithm>
 #include <initializer_list>
@@ -13,13 +17,14 @@ namespace
 using Node = std::size_t;
 using K = Kind;
 
+// Низхідний аналізатор. Вкладені блоки й дужки зберігає у власних стеках.
 class Parser
 {
 public:
-    // Використовує спільний потік токенів без дублювання.
+    // Приймає таблицю лексем без лексичних помилок.
     explicit Parser(const AnalysisResult& input) : input_(input) {}
 
-    // Запускає розбір і збирає діагностику неповної програми.
+    // Розбирає всю програму та повертає дерево або список помилок.
     ParseResult run()
     {
         try
@@ -35,7 +40,7 @@ public:
         }
         catch (const Diagnostic& error)
         {
-            result_.diagnostics.push_back(error);
+            addDiagnostic(error);
             // Пошкоджений заголовок не заважає перевірити тіло, якщо знайдено BEGIN.
             while (!atEnd() && !is(K::Begin))
                 ++pos_;
@@ -60,80 +65,101 @@ private:
     ParseResult result_;
     std::size_t pos_ = 0;
 
+    // Вид тіла: звичайний блок, цикл, гілка IF або гілка ELSE.
     enum class BodyKind { Block, For, Then, Else };
+    // Стан розбору одного відкритого тіла.
     struct BodyFrame
     {
         BodyKind kind;
-        std::vector<Node> header;
-        std::vector<Node> statements;
-        bool needsStatement = true;
+        std::vector<Node> header;      // Вузли заголовка конструкції.
+        std::vector<Node> statements;  // Прочитані оператори й роздільники.
+        bool needsStatement = true;    // Чи може тут починатися оператор.
     };
 
+    // Пріоритет бінарної операції та назва її правила. Більше число зв’язує сильніше.
     struct BinaryOperator
     {
         int priority;
         const char* rule;
         bool comparison = false;
     };
+    // Операція, яка чекає на правий операнд.
     struct PendingOperator { BinaryOperator info; Node token; };
+    // Стан розбору виразу на одному рівні дужок.
     struct ExpressionFrame
     {
-        std::optional<Node> open;
+        std::optional<Node> open;                // Відкривальна дужка, якщо вона є.
         std::vector<Node> values;
         std::vector<PendingOperator> operators;
         std::vector<Node> prefixes;
-        bool needsAtom = true;
-        bool compared = false;
+        bool needsAtom = true;                   // Чи очікується операнд.
+        bool compared = false;                   // Чи було порівняння в цьому підвиразі.
     };
 
-    // Перевіряє кінець потоку без доступу за межею.
+    // Чи прочитано всі лексеми.
     bool atEnd() const { return pos_ == input_.tokens.size(); }
-    // Зіставляє поточний клас без споживання токена.
+    // Чи має поточна лексема вказаний клас.
     bool is(K kind) const { return !atEnd() && input_.tokens[pos_].kind == kind; }
-    // Перевіряє належність поточного токена до набору.
+    // Чи належить поточна лексема до одного з указаних класів.
     bool oneOf(std::initializer_list<K> kinds) const
     {
         return !atEnd() &&
             std::find(kinds.begin(), kinds.end(), input_.tokens[pos_].kind) != kinds.end();
     }
 
-    // Вказує координати поточного токена або кінця файла.
+    // Складає повідомлення з координатами поточної лексеми або кінця файла.
     Diagnostic diagnostic(const char* message) const
     {
         if (atEnd())
             return {input_.eofLine, input_.eofColumn, "кінець файлу", message};
         const Token& token = input_.tokens[pos_];
-        return {token.line, token.column, token.lexeme, message};
+        return {token.line, token.column, tokenText(input_, token), message};
     }
 
+    // Перериває розбір поточної конструкції. Виняток перехоплює код відновлення.
     [[noreturn]] void fail(const char* message) const
     {
         throw diagnostic(message);
     }
 
-    // Зберігає повідомлення для подальшого відновлення.
-    void report(const char* message)
+    // Зберігає повідомлення. Друге повідомлення про ту саму позицію
+    // є наслідком першого, тому його відкидаємо.
+    void addDiagnostic(const Diagnostic& error)
     {
-        result_.diagnostics.push_back(diagnostic(message));
+        auto& saved = result_.diagnostics;
+        if (saved.empty() || saved.back().line != error.line || saved.back().column != error.column)
+            saved.push_back(error);
     }
 
-    // Визначає початок групи оголошень.
+    // Додає повідомлення й дозволяє продовжити розбір.
+    void report(const char* message) { addDiagnostic(diagnostic(message)); }
+
+    // Чи починає поточна лексема оголошення.
     bool startsType() const { return oneOf({K::Int32, K::R32, K::Bool}); }
 
-    // Перевіряє можливу точку відновлення перед оператором.
+    // Чи починає поточна лексема оператор.
     bool startsStatement() const
     {
         return oneOf({K::Identifier, K::InputLn, K::OutputLn, K::Begin, K::If, K::For, K::Break});
     }
 
-    // Споживає токен і створює листок дерева.
+    // Чи можна після помилки продовжити розбір із поточної лексеми.
+    // Ім’я приймаємо лише разом зі знаком ::=, бо інакше воно може бути
+    // залишком пошкодженого оператора.
+    bool resumesStatement() const
+    {
+        return startsStatement() && (!is(K::Identifier) ||
+            (pos_ + 1 < input_.tokens.size() && input_.tokens[pos_ + 1].kind == K::Assign));
+    }
+
+    // Споживає поточну лексему та створює для неї листок дерева.
     Node take()
     {
         result_.nodes.push_back({"", pos_++, {}});
         return result_.nodes.size() - 1;
     }
 
-    // Вимагає заданий клас або передає діагностику обробнику.
+    // Споживає обов’язкову лексему. Якщо її немає, перериває розбір конструкції.
     Node expect(K kind, const char* message)
     {
         if (!is(kind))
@@ -141,14 +167,24 @@ private:
         return take();
     }
 
-    // Створює внутрішній вузол з упорядкованими дочірніми індексами.
+    // Споживає обов’язкову лексему. Якщо її немає, повідомляє про помилку
+    // та ставить порожній вузол, ніби лексему було записано.
+    Node require(K kind, const char* message)
+    {
+        if (is(kind))
+            return take();
+        report(message);
+        return branch("відсутня лексема", {});
+    }
+
+    // Створює внутрішній вузол дерева.
     Node branch(const char* rule, std::vector<Node> children, SyntaxRole role = SyntaxRole::Other)
     {
         result_.nodes.push_back({rule, 0, std::move(children), role});
         return result_.nodes.size() - 1;
     }
 
-    // Розбирає заголовок, оголошення й основний блок.
+    // <програма>: заголовок, оголошення та основний блок.
     Node parseProgram()
     {
         const Node start = expect(K::MainProgram, "Очікується MAINPROGRAM");
@@ -159,7 +195,7 @@ private:
         return branch("програма", {start, name, define, declarations, body});
     }
 
-    // Реєструє типи та імена для семантичного аналізу.
+    // Один або кілька рядків <оголошення> до BEGIN.
     Node parseDeclarations()
     {
         std::vector<Node> declarations;
@@ -191,13 +227,13 @@ private:
             }
             catch (const Diagnostic& error)
             {
-                result_.diagnostics.push_back(error);
+                addDiagnostic(error);
             }
         }
         return branch("список оголошень", std::move(declarations));
     }
 
-    // Збирає список ідентифікаторів через кому.
+    // <список_імен>. Для оголошення також запам’ятовує пари «ім’я, тип».
     Node parseIdentifiers(std::optional<std::size_t> typeToken = std::nullopt)
     {
         std::vector<Node> children;
@@ -214,7 +250,8 @@ private:
         return branch("список ідентифікаторів", std::move(children));
     }
 
-    // Вибирає продукцію оператора за поточним токеном.
+    // <оператор>. За першою лексемою обирає правило.
+    // Для вкладеної конструкції лише відкриває нову рамку.
     void parseStatement(std::vector<BodyFrame>& frames)
     {
         if (atEnd())
@@ -233,19 +270,20 @@ private:
         }
     }
 
-    // Перевіряє початок складеного оператора.
+    // Читає обов’язковий BEGIN.
     Node expectBegin()
     {
         return expect(K::Begin, "Очікується BEGIN");
     }
 
-    // Створює рамку для тіла між BEGIN і END.
+    // Відкриває рамку вкладеного блока.
     BodyFrame openBlock()
     {
         return {BodyKind::Block, {expectBegin()}, {}};
     }
 
-    // Замикає вкладені рамки та відновлює позицію після помилок.
+    // <блок> разом з усіма вкладеними блоками, розгалуженнями та циклами.
+    // Повертає вузол після END, який закриває першу рамку.
     Node parseBlock()
     {
         // Кожна рамка зберігає місце повернення для вкладеного блока або циклу.
@@ -275,16 +313,16 @@ private:
                 }
                 catch (const Diagnostic& error)
                 {
-                    result_.diagnostics.push_back(error);
+                    addDiagnostic(error);
                     // Не поглинаємо END або ELSE, якими керує зовнішня конструкція.
                     auto boundary = [&] {
                         return oneOf({K::Semicolon, K::End}) ||
                             (is(K::Else) && frame.kind == BodyKind::Then) ||
-                            (pos_ > start && startsStatement());
+                            (pos_ > start && resumesStatement());
                     };
                     while (!atEnd() && !boundary())
                         ++pos_;
-                    if (pos_ > start && startsStatement())
+                    if (pos_ > start && resumesStatement())
                         frame.needsStatement = true;
                 }
                 continue;
@@ -313,11 +351,11 @@ private:
             else if (!is(K::End))
             {
                 report("Очікується END або ';' між операторами");
-                while (!atEnd() && !oneOf({K::Semicolon, K::End, K::Else}) && !startsStatement())
+                while (!atEnd() && !oneOf({K::Semicolon, K::End, K::Else}) && !resumesStatement())
                     ++pos_;
                 if (is(K::Else) && frame.kind != BodyKind::Then)
                     ++pos_;
-                frame.needsStatement = startsStatement();
+                frame.needsStatement = resumesStatement();
                 continue;
             }
             const Node end = missingEnd ? branch("відсутній END", {}) : take();
@@ -362,7 +400,7 @@ private:
         }
     }
 
-    // Розбирає ціль, знак присвоєння і праву частину.
+    // <присвоєння>: ім’я, знак ::= і вираз.
     Node parseAssignment()
     {
         const Node name = take();
@@ -371,7 +409,7 @@ private:
         return branch("присвоєння", {name, assign, expression}, SyntaxRole::Assignment);
     }
 
-    // Вимагає список змінних для INPUTLN.
+    // <ввід>: INPUTLN і список імен.
     Node parseInput()
     {
         const Node key = take();
@@ -379,7 +417,7 @@ private:
         return branch("ввід", {key, names}, SyntaxRole::Input);
     }
 
-    // Дозволяє чергувати вирази й літерали в OUTPUTLN.
+    // <вивід>: OUTPUTLN і список виразів або рядкових літералів.
     Node parseOutput()
     {
         std::vector<Node> children{take()};
@@ -394,28 +432,61 @@ private:
         return branch("вивід", std::move(children), SyntaxRole::Output);
     }
 
-    // Готує рамку першої гілки IF після розбору умови.
+    // Шукає продовження пошкодженого заголовка. Зупиняється на потрібному
+    // слові, крапці з комою, END або на ключовому слові іншого оператора.
+    void skipHeader(K wanted)
+    {
+        while (!atEnd() && !oneOf({wanted, K::Semicolon, K::End, K::Else, K::InputLn, K::OutputLn,
+                                   K::Begin, K::If, K::For, K::Break}))
+            ++pos_;
+    }
+
+    // Заголовок <умова>: IF, вираз і BEGIN. Повертає рамку першої гілки.
+    // Помилка в заголовку не скасовує рамку, інакше END гілки закрив би зовнішній блок.
     BodyFrame openIf()
     {
         const Node key = take();
-        const Node condition = parseExpression();
-        return {BodyKind::Then, {key, condition, expectBegin()}, {}};
+        Node condition = key;
+        try
+        {
+            condition = parseExpression();
+        }
+        catch (const Diagnostic& error)
+        {
+            addDiagnostic(error);
+            skipHeader(K::Begin);
+        }
+        // Якщо далі немає тіла, рамка чекала б на чужий END.
+        if (atEnd() || oneOf({K::Semicolon, K::End, K::Else}))
+            fail("Очікується BEGIN");
+        return {BodyKind::Then, {key, condition, require(K::Begin, "Очікується BEGIN")}, {}};
     }
 
-    // Зберігає лічильник і дві межі до початку тіла FOR.
+    // Заголовок <цикл>: FOR, лічильник, дві межі та DO. Повертає рамку тіла циклу.
+    // Тіло циклу завжди закінчується END, тому рамку створюємо і після помилки.
     BodyFrame openFor()
     {
-        const Node key = take();
-        const Node name = expect(K::Identifier, "Після FOR очікується ідентифікатор");
-        const Node assign = expect(K::Assign, "У заголовку FOR очікується '::='");
-        const Node first = parseExpression();
-        const Node comma = expect(K::Comma, "Між межами FOR очікується ','");
-        const Node last = parseExpression();
-        const Node marker = expect(K::Do, "Після межі FOR очікується DO");
-        return {BodyKind::For, {key, name, assign, first, comma, last, marker}, {}};
+        std::vector<Node> header{take()};
+        try
+        {
+            header.push_back(expect(K::Identifier, "Після FOR очікується ідентифікатор"));
+            header.push_back(require(K::Assign, "У заголовку FOR очікується '::='"));
+            header.push_back(parseExpression());
+            header.push_back(require(K::Comma, "Між межами FOR очікується ','"));
+            header.push_back(parseExpression());
+            header.push_back(require(K::Do, "Після межі FOR очікується DO"));
+        }
+        catch (const Diagnostic& error)
+        {
+            addDiagnostic(error);
+            skipHeader(K::Do);
+            if (is(K::Do))
+                ++pos_;
+        }
+        return {BodyKind::For, std::move(header), {}};
     }
 
-    // Повертає пріоритет і правило для поточної операції.
+    // Повертає пріоритет поточної бінарної операції або порожнє значення.
     std::optional<BinaryOperator> currentBinaryOperator() const
     {
         if (atEnd())
@@ -432,7 +503,7 @@ private:
         }
     }
 
-    // Приєднує префікси та додає операнд до рамки.
+    // Додає готовий операнд. Перед цим приєднує до нього унарні знаки.
     void pushAtom(ExpressionFrame& frame, Node atom)
     {
         if (!frame.prefixes.empty())
@@ -445,7 +516,7 @@ private:
         frame.needsAtom = false;
     }
 
-    // Згортає операції з пріоритетом не нижчим за поріг.
+    // Згортає відкладені операції, пріоритет яких не менший за вказаний.
     void reduce(ExpressionFrame& frame, int untilPriority)
     {
         while (!frame.operators.empty() && frame.operators.back().info.priority >= untilPriority)
@@ -467,7 +538,8 @@ private:
         }
     }
 
-    // Обробляє рамки дужок і забороняє ланцюжки порівнянь.
+    // <вираз>. Пріоритети визначає стек відкладених операцій,
+    // а вкладення дужок зберігає стек рамок.
     Node parseExpression()
     {
         // Окрема рамка для кожної '(' зберігає пріоритети й унарні префікси.
@@ -519,13 +591,13 @@ private:
 };
 }
 
-// Повертає дерево, декларації та виявлені помилки.
+// Запускає синтаксичний аналіз таблиці лексем.
 ParseResult parse(const AnalysisResult& lexer)
 {
     return Parser(lexer).run();
 }
 
-// Розрізняє пропущений розбір і невдалий розбір.
+// Записує підсумок синтаксичної фази.
 void writeSyntaxDiagnostics(std::ostream& out, const ParseResult* syntax)
 {
     if (!syntax)
@@ -540,7 +612,7 @@ void writeSyntaxDiagnostics(std::ostream& out, const ParseResult* syntax)
         out << "Синтаксичних помилок не виявлено.\n";
 }
 
-// Друкує дерево з відступами та координатами листків.
+// Записує дерево. Листок має текст лексеми, посилання на таблицю та координати.
 void writeParseTree(std::ostream& out, const AnalysisResult& lexer, const ParseResult& syntax)
 {
     if (!syntax.root)
@@ -564,6 +636,7 @@ void writeParseTree(std::ostream& out, const AnalysisResult& lexer, const ParseR
             if (depth > visibleDepth + 1)
                 out << "[глибина " << depth << "] ";
         }
+        // Внутрішній вузол показує назву правила, листок показує лексему.
         if (!node.rule.empty())
         {
             out << '<' << node.rule << ">\n";
@@ -573,7 +646,10 @@ void writeParseTree(std::ostream& out, const AnalysisResult& lexer, const ParseR
         else
         {
             const Token& token = lexer.tokens[node.token];
-            out << token.lexeme << " [" << token.line << ':' << token.column << "]\n";
+            out << tokenText(lexer, token);
+            if (token.tableIndex)
+                out << " (" << token.attribute << ')';
+            out << " [" << token.line << ':' << token.column << "]\n";
         }
     }
 

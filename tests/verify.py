@@ -21,6 +21,11 @@ checks = [
      ["Очікується ')'", 'Очікується операнд', 'У списку очікується']),
     ('відсутні роздільники', 'OUTPUTLN 1 OUTPUTLN 2; OUTPUTLN 3 INPUTLN $a', 3, (lexical, syntax),
      ['між операторами']),
+    ('помилка в заголовку IF', 'IF $a LE 1 OUTPUTLN 1 END; $b ::= ; OUTPUTLN; $a ::= 3', 3, (lexical, syntax),
+     ['помилок 3.', 'стовпець 12. Очікується BEGIN', 'стовпець 35. Очікується операнд', 'стовпець 45. Очікується операнд']),
+    ('помилки в заголовку FOR', 'FOR $i ::= 0 5 DO OUTPUTLN 1 END; FOR $i ::= 0, 5 OUTPUTLN 1 END; $a ::= ;', 3,
+     (lexical, syntax), ['помилок 3.', "очікується ','", 'очікується DO', 'Очікується операнд']),
+    ('число поза INT32 у дужках', '$a ::= (2147483648)+1', 4, (lexical, syntax, semantic), ['стовпець 9.', '«2147483648»']),
     ('типи й цілі межі', '$a ::= -2147483648; $x ::= $a / 2; $b ::= !!FALSE && ($x GE 1.5); '
                        'FOR $i ::= 0, 2 DO BEGIN IF $b BEGIN BREAK END END END; OUTPUTLN $a, $x, $b',
      0, (lexical, syntax, semantic), []),

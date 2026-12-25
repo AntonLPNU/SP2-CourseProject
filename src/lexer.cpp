@@ -1,5 +1,8 @@
-// Курсовий проєкт з системного програмування. Транслятор V07.
-// Волос Антон Володимирович, КІ-304. Версія від 01.12.2026.
+// Тема курсового проєкту: «Розробка системних програмних модулів
+// та компонент систем програмування». Транслятор вхідної мови V07.
+// Модуль: лексичний аналізатор на основі скінченного автомата.
+// Автор: Волос Антон Володимирович, група КІ-304.
+// Дата створення: 01.12.2026. Остання зміна: 25.12.2026.
 
 #include "lexer.h"
 #include "utf8.h"
@@ -7,10 +10,10 @@
 #include <algorithm>
 #include <charconv>
 #include <functional>
+#include <iterator>
 #include <unordered_map>
 #include <utility>
 
-// Повертає українську назву лексичного класу для таблиці результатів.
 std::string kindName(Kind kind)
 {
     switch (kind)
@@ -37,12 +40,60 @@ std::string kindName(Kind kind)
     }
 }
 
+namespace
+{
+// Рядок постійної таблиці: запис термінала та його лексичний клас.
+struct Terminal { std::string_view text; Kind kind; };
+
+// Постійна таблиця ключових слів і буквених операторів.
+// Записи впорядковано за кодами ASCII для двійкового пошуку.
+constexpr Terminal keywords[] = {
+    {"BEGIN", Kind::Begin}, {"BOOL", Kind::Bool}, {"BREAK", Kind::Break},
+    {"DEFINE", Kind::Define}, {"DO", Kind::Do}, {"ELSE", Kind::Else},
+    {"END", Kind::End}, {"FALSE", Kind::False}, {"FOR", Kind::For},
+    {"GE", Kind::GreaterEqual}, {"IF", Kind::If}, {"INPUTLN", Kind::InputLn},
+    {"INT32", Kind::Int32}, {"LE", Kind::LessEqual}, {"MAINPROGRAM", Kind::MainProgram},
+    {"OUTPUTLN", Kind::OutputLn}, {"R32", Kind::R32}, {"TRUE", Kind::True}
+};
+
+// Постійна таблиця знаків операцій і розділювачів у тому самому порядку.
+constexpr Terminal symbols[] = {
+    {"!!", Kind::LogicalNot}, {"!=", Kind::NotEqual}, {"%", Kind::Modulo},
+    {"&&", Kind::LogicalAnd}, {"(", Kind::LeftParen}, {")", Kind::RightParen},
+    {"*", Kind::Multiply}, {"+", Kind::Add}, {",", Kind::Comma},
+    {"-", Kind::Subtract}, {"/", Kind::Divide}, {"::=", Kind::Assign},
+    {";", Kind::Semicolon}, {"==", Kind::Equal}, {"||", Kind::LogicalOr}
+};
+
+// Перевіряє під час компіляції, що записи таблиці строго зростають.
+template <std::size_t Size>
+constexpr bool isOrdered(const Terminal (&table)[Size])
+{
+    for (std::size_t i = 1; i < Size; ++i)
+        if (!(table[i - 1].text < table[i].text))
+            return false;
+    return true;
+}
+static_assert(isOrdered(keywords), "Таблиця ключових слів має бути впорядкована.");
+static_assert(isOrdered(symbols), "Таблиця знаків має бути впорядкована.");
+
+// Двійковий пошук в упорядкованій постійній таблиці.
+// Повертає Kind::Unknown, якщо такого запису немає.
+template <std::size_t Size>
+Kind findTerminal(const Terminal (&table)[Size], std::string_view text)
+{
+    const auto found = std::lower_bound(std::begin(table), std::end(table), text,
+        [](const Terminal& item, std::string_view wanted) { return item.text < wanted; });
+    return found != std::end(table) && found->text == text ? found->kind : Kind::Unknown;
+}
+}
+
 // Клас зберігає текст, позицію читання та результати одного запуску.
 // Окремі методи scan* реалізують гілки скінченного автомата.
 class Lexer
 {
 public:
-    // Готує сканер до читання тексту з необов’язковим BOM.
+    // Готує перегляд тексту від першого символу.
     explicit Lexer(const std::string& source) : source_(source)
     {
         // Пропускаємо позначку UTF-8 на початку файла, якщо вона є.
@@ -53,7 +104,7 @@ public:
             pos_ = 3;
     }
 
-    // Кожна гілка споживає щонайменше один байт до кінця файла.
+    // Основний цикл автомата. Працює до кінця тексту й не зупиняється на помилках.
     void scan()
     {
         // Переглядаємо файл зліва направо та обираємо перевірку за першим символом.
@@ -73,7 +124,7 @@ public:
         }
     }
 
-    // Повертаємо знайдені таблиці та помилки.
+    // Передає таблиці, пул рядків і діагностики. Викликається один раз після scan().
     AnalysisResult result()
     {
         return {std::move(tokens_), std::move(identifiers_), std::move(literals_),
@@ -100,21 +151,17 @@ private:
         const std::size_t at = pos_ + offset;
         return at < source_.size() ? source_[at] : '\0';
     }
-    // Перевіряє десяткову цифру без залежності від локалі.
+    // Наступні п’ять функцій визначають клас символу для вибору переходу автомата.
     static bool isDigit(char c) { return c >= '0' && c <= '9'; }
-    // Розпізнає допустиму першу літеру після $.
     static bool isLower(char c) { return c >= 'a' && c <= 'z'; }
-    // Ключові слова використовують лише латинські літери ASCII.
     static bool isAsciiLetter(char c)
     {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
     }
-    // Перевіряє пробіли, табуляцію та обидва символи переносу.
     static bool isWhitespace(char c)
     {
         return c == ' ' || c == '\t' || c == '\r' || c == '\n';
     }
-    // Визначає межу кандидата, включно з хибними суфіксами.
     static bool isWordByte(char c) { return isAsciiLetter(c) || isDigit(c) || c == '_'; }
 
     // CRLF у Windows і LF у Unix збільшують номер рядка один раз.
@@ -130,7 +177,7 @@ private:
         else if (peek() == '\n') { ++pos_; ++line_; column_ = 1; }
         else { pos_ += std::max<std::size_t>(1, decodeUtf8(source_, pos_).bytes); ++column_; }
     }
-    // Пропускає пробільні символи з оновленням координат.
+    // Пропускає пробіли, табуляції та переноси рядків.
     void skipWhitespace()
     {
         while (pos_ < source_.size() && isWhitespace(peek())) advance();
@@ -147,10 +194,10 @@ private:
                     const std::string& message)
     {
         diagnostics_.push_back({line, column, lexeme, message});
-        addToken(Kind::Unknown, lexeme, line, column, message);
+        addToken(Kind::Unknown, lexeme, line, column);
     }
 
-    // Споживає пошкоджений байт, щоб сканування могло тривати.
+    // Обробляє байт, який не утворює символу UTF-8.
     void scanInvalidByte()
     {
         // Споживаємо тільки пошкоджений байт, щоб не проковтнути роздільник.
@@ -158,8 +205,7 @@ private:
         advance();
     }
 
-    // Запам’ятовуємо початкові координати, щоб вказати їх
-    // у таблиці лексем або в повідомленні про помилку.
+    // Розпізнає ідентифікатор Low4 і знаходить або додає його в таблицю імен.
     void scanIdentifier()
     {
         const std::size_t start = pos_, startLine = line_, startColumn = column_;
@@ -190,16 +236,16 @@ private:
         if (inserted)
         {
             const auto code = "ID" + std::to_string(entry->second + 1);
-            identifiers_.push_back({code, raw, startLine, 1, std::nullopt, std::nullopt});
+            identifiers_.push_back({code, raw, startLine, 1});
         }
         else
             ++identifiers_[entry->second].occurrences;
-        const std::string& code = identifiers_[entry->second].code;
-        // Повторне ім’я отримує той самий IDn. Номер запису дає доступ до повного імені.
-        addToken(Kind::Identifier, "@" + code, startLine, startColumn, code, {}, entry->second);
+        // Повторне ім’я отримує той самий IDn. Символ @ позначає посилання на таблицю.
+        addToken(Kind::Identifier, raw, startLine, startColumn,
+                 "@" + identifiers_[entry->second].code, {}, entry->second);
     }
 
-    // Спершу читаємо слово цілком. Наприклад, BEGIN2
+    // Розпізнає ключове слово. Спершу читаємо слово цілком. Наприклад, BEGIN2
     // утворює одну помилкову лексему замість BEGIN і числа 2.
     void scanWord()
     {
@@ -207,25 +253,11 @@ private:
         while (isWordByte(peek())) advance();
         const std::string raw = source_.substr(start, pos_ - start);
 
-        // Перелік ключових слів задано простою таблицею для послідовного пошуку.
-        struct Keyword { const char* word; Kind kind; };
-        static const Keyword keywords[] = {
-            {"MAINPROGRAM", Kind::MainProgram}, {"DEFINE", Kind::Define},
-            {"BEGIN", Kind::Begin}, {"END", Kind::End},
-            {"INPUTLN", Kind::InputLn}, {"OUTPUTLN", Kind::OutputLn},
-            {"IF", Kind::If}, {"ELSE", Kind::Else}, {"FOR", Kind::For},
-            {"DO", Kind::Do}, {"BREAK", Kind::Break}, {"INT32", Kind::Int32},
-            {"R32", Kind::R32}, {"BOOL", Kind::Bool}, {"TRUE", Kind::True},
-            {"FALSE", Kind::False}, {"LE", Kind::LessEqual}, {"GE", Kind::GreaterEqual}
-        };
-
-        for (const Keyword& keyword : keywords)
+        const Kind kind = findTerminal(keywords, raw);
+        if (kind != Kind::Unknown)
         {
-            if (raw == keyword.word)
-            {
-                addToken(keyword.kind, raw, startLine, startColumn);
-                return;
-            }
+            addToken(kind, raw, startLine, startColumn);
+            return;
         }
 
         addUnknown(raw, startLine, startColumn,
@@ -233,7 +265,7 @@ private:
             "ідентифікатор має починатися з '$'.");
     }
 
-    // Початкові цифри утворюють цілу частину. Крапка
+    // Розпізнає цілу або дійсну константу. Початкові цифри утворюють цілу частину. Крапка
     // переводить автомат у гілку дійсного числа.
     // Знаки + і - обробляються окремо як оператори.
     void scanNumber()
@@ -295,6 +327,7 @@ private:
         addToken(kind, raw, startLine, startColumn, raw, numericValue);
     }
 
+    // Шукає рядок у пулі або додає його та повертає номер запису.
     // Повтор використовує наявний дескриптор. За збігу хешу звіряємо всі байти.
     std::size_t internLiteral(const std::string& value)
     {
@@ -315,7 +348,7 @@ private:
         return index;
     }
 
-    // Декодує екранування, перевіряє межу й додає посилання на літерал.
+    // Розпізнає рядковий літерал і перетворює escape-послідовності на символи.
     void scanString()
     {
         const std::size_t start = pos_, startLine = line_, startColumn = column_;
@@ -366,7 +399,7 @@ private:
 
         const auto index = internLiteral(value);
         const auto code = "LIT" + std::to_string(index + 1);
-        addToken(Kind::StringLiteral, "@" + code, startLine, startColumn, code, {}, index);
+        addToken(Kind::StringLiteral, {}, startLine, startColumn, "@" + code, {}, index);
     }
 
     // Коментар починається з ## і пропускається до кінця рядка.
@@ -392,63 +425,31 @@ private:
         }
     }
 
-    // Перевіряє довші знаки перед однобайтовими.
+    // Розпізнає знак операції або розділювач за постійною таблицею.
     void scanSymbol()
     {
-        const std::size_t start = pos_, startLine = line_, startColumn = column_;
-
-        // Довші оператори перевіряємо раніше за одиночні символи.
-        if (scanMultiSymbol("::=", 3, Kind::Assign, startLine, startColumn)) return;
-        if (scanMultiSymbol("==", 2, Kind::Equal, startLine, startColumn)) return;
-        if (scanMultiSymbol("!=", 2, Kind::NotEqual, startLine, startColumn)) return;
-        if (scanMultiSymbol("!!", 2, Kind::LogicalNot, startLine, startColumn)) return;
-        if (scanMultiSymbol("&&", 2, Kind::LogicalAnd, startLine, startColumn)) return;
-        if (scanMultiSymbol("||", 2, Kind::LogicalOr, startLine, startColumn)) return;
-
-        // Тут лишаються односимвольні оператори та розділювачі.
-        // Невідомий символ також споживається, тож читання триває.
-        Kind kind = Kind::Unknown;
-        switch (peek())
+        // Правило найдовшого збігу: спочатку три символи, потім два, потім один.
+        const std::string_view rest = std::string_view(source_).substr(pos_);
+        for (std::size_t length = 3; length != 0; --length)
         {
-        case '+': kind = Kind::Add; break;
-        case '-': kind = Kind::Subtract; break;
-        case '*': kind = Kind::Multiply; break;
-        case '/': kind = Kind::Divide; break;
-        case '%': kind = Kind::Modulo; break;
-        case ';': kind = Kind::Semicolon; break;
-        case ',': kind = Kind::Comma; break;
-        case '(': kind = Kind::LeftParen; break;
-        case ')': kind = Kind::RightParen; break;
-        default: break;
+            const auto text = rest.substr(0, length);
+            const Kind kind = findTerminal(symbols, text);
+            if (kind == Kind::Unknown)
+                continue;
+            addToken(kind, std::string(text), line_, column_);
+            // Знаки містять лише ASCII, тому один символ дорівнює одному байту.
+            pos_ += text.size();
+            column_ += text.size();
+            return;
         }
+
+        // Невідомий символ споживається, тож читання триває.
+        const std::size_t start = pos_, startLine = line_, startColumn = column_;
         advance();
         const std::string raw = source_.substr(start, pos_ - start);
-        if (raw == "&" || raw == "|")
-            addUnknown(raw, startLine, startColumn,
-                       "Оператор має складатися з двох однакових знаків: && або ||.");
-        else if (kind == Kind::Unknown)
-            addUnknown(raw, startLine, startColumn, "Невідомий символ або неповний оператор.");
-        else
-            addToken(kind, raw, startLine, startColumn);
-    }
-
-    // Перевіряє оператор із кількох символів і пересуває позицію після нього.
-    bool scanMultiSymbol(const char* symbol, std::size_t length, Kind kind,
-                         std::size_t line, std::size_t column)
-    {
-        // Невдала перевірка залишає позицію на місці,
-        // щоб можна було перевірити наступний оператор.
-        if (source_.compare(pos_, length, symbol) != 0)
-            return false;
-
-        std::string lexeme;
-        for (std::size_t i = 0; i < length; ++i)
-        {
-            lexeme.push_back(peek());
-            advance();
-        }
-        addToken(kind, lexeme, line, column);
-        return true;
+        addUnknown(raw, startLine, startColumn, raw == "&" || raw == "|"
+            ? "Оператор має складатися з двох однакових знаків: && або ||."
+            : "Невідомий символ або неповний оператор.");
     }
 };
 

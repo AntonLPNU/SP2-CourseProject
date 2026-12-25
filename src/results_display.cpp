@@ -1,5 +1,8 @@
-// Курсовий проєкт з системного програмування. Транслятор V07.
-// Волос Антон Володимирович, КІ-304. Версія від 01.12.2026.
+// Тема курсового проєкту: «Розробка системних програмних модулів
+// та компонент систем програмування». Транслятор вхідної мови V07.
+// Модуль: форматування таблиць лексем, імен і літералів.
+// Автор: Волос Антон Володимирович, група КІ-304.
+// Дата створення: 01.12.2026. Остання зміна: 25.12.2026.
 
 #include "results_display.h"
 #include "utf8.h"
@@ -7,11 +10,12 @@
 #include <algorithm>
 #include <charconv>
 #include <cstddef>
-#include <iostream>
+#include <ostream>
 #include <utility>
 #include <string>
 #include <vector>
 
+// Рядки таблиці, кожен рядок є набором комірок.
 using TableRows = std::vector<std::vector<std::string>>;
 
 // Рахує українські символи, щоб правильно вирівняти стовпці таблиці.
@@ -75,7 +79,7 @@ static void printTable(std::ostream& output, const std::string& title,
     printBorder(output, widths);
 }
 
-// Подає байт у шістнадцятковому вигляді.
+// Показує числовий код символу. Для байта пише \xNN, для символу Unicode пише \u{N}.
 static std::string hexEscape(std::uint32_t value, bool byte)
 {
     char digits[8];
@@ -89,8 +93,19 @@ static std::string hexEscape(std::uint32_t value, bool byte)
     return (hex.size() < 2 ? "\\x0" : "\\x") + hex;
 }
 
-// Ширина таблиці передбачувана у моноширинному терміналі: кирилицю
-// та ASCII друкуємо напряму, інші кодові точки показуємо оборотним escape.
+// Чи займає символ рівно одну позицію в моноширинному шрифті.
+// Дозволено латиницю, грецьку, кирилицю, розділові знаки, валюти та знак номера.
+static bool isPrintable(std::uint32_t value)
+{
+    return (value >= 0x20 && value < 0x7F) ||
+        (value > 0xA0 && value < 0x0250 && value != 0xAD) ||
+        (value >= 0x0386 && value < 0x0530 && !(value >= 0x0483 && value <= 0x0489)) ||
+        (value >= 0x2010 && value <= 0x2027) ||
+        (value >= 0x20A0 && value <= 0x20BF) || value == 0x2116;
+}
+
+// Повертає видимий запис одного символу та пересуває offset.
+// Символи без постійної ширини показує кодом, щоб не зсунути стовпці.
 static std::string visibleUnit(std::string_view value, std::size_t& offset, bool literal)
 {
     const auto character = decodeUtf8(value, offset);
@@ -109,12 +124,12 @@ static std::string visibleUnit(std::string_view value, std::size_t& offset, bool
     }
     if (character.value < 0x20 || character.value == 0x7F)
         return hexEscape(character.value, true);
-    if (character.value > 0x7F && (character.value < 0x0400 || character.value > 0x045F))
+    if (!isPrintable(character.value))
         return hexEscape(character.value, false);
     return std::string(value.substr(start, character.bytes));
 }
 
-// Розбиває текст на рядки заданої ширини.
+// Ділить текст на рядки заданої ширини. Нульова ширина означає один рядок.
 static std::vector<std::string> wrapText(const std::string& value, bool literal, std::size_t width)
 {
     std::vector<std::string> lines(1);
@@ -134,25 +149,35 @@ static std::vector<std::string> wrapText(const std::string& value, bool literal,
     return lines;
 }
 
-// Показує початок рядка цілими кодовими точками й escape-послідовностями.
-static std::string literalPreview(std::string_view value)
+// Показує початок літерала в лапках. Три крапки після лапок означають,
+// що показано не весь текст. Самих лапок у пулі немає.
+static std::string literalPreview(std::string_view value, std::size_t width)
 {
-    constexpr std::size_t previewWidth = 28;
     std::string preview = "\"";
     std::size_t used = 0;
     for (std::size_t offset = 0; offset < value.size();)
     {
         const auto unit = visibleUnit(value, offset, true);
         const auto span = utf8Length(unit);
-        if (used + span > previewWidth)
-        {
-            preview += "...";
-            break;
-        }
+        if (used + span > width)
+            return preview + "\"...";
         preview += unit;
         used += span;
     }
     return preview + '"';
+}
+
+// Ширина перегляду літерала в таблиці лексем і в таблиці літералів.
+// За цих значень обидві таблиці вміщуються на сторінку А4.
+constexpr std::size_t tokenPreviewWidth = 16;
+constexpr std::size_t literalPreviewWidth = 40;
+
+// Повертає текст лексеми, який видно користувачу.
+std::string tokenText(const AnalysisResult& result, const Token& token)
+{
+    if (token.kind == Kind::StringLiteral)
+        return literalPreview(result.literalText(token.tableIndex.value()), tokenPreviewWidth);
+    return wrapText(token.lexeme, false, 0).front();
 }
 
 // Формує рядки таблиці розпізнаних лексем.
@@ -162,21 +187,12 @@ static TableRows makeTokenRows(const AnalysisResult& result)
     std::size_t number = 1;
     for (const Token& token : result.tokens)
     {
-        // Код класу беремо з Kind, а пояснення для Unknown
-        // показуємо нижче у списку діагностик.
-        constexpr std::size_t width = 40;
-        auto text = token.lexeme;
-        auto value = token.kind == Kind::Unknown ? std::string{} : token.attribute;
-        if (token.tableIndex)
-        {
-            // У стовпці «Лексема» показуємо ім'я або перегляд рядка, а @ позначає посилання.
-            const auto index = *token.tableIndex;
-            text = token.kind == Kind::Identifier ? result.identifiers.at(index).value
-                                                  : literalPreview(result.literalText(index));
-            value = token.lexeme;
-        }
-        auto lexeme = wrapText(text, false, width);
-        auto attribute = wrapText(value, false, width);
+        // Довгий запис, наприклад число з багатьох цифр, ділимо на кілька рядків.
+        constexpr std::size_t width = 24;
+        const auto text = tokenText(result, token);
+        auto lexeme = token.kind == Kind::StringLiteral
+            ? std::vector<std::string>{text} : wrapText(token.lexeme, false, width);
+        auto attribute = wrapText(token.attribute, false, width);
         const auto count = std::max(lexeme.size(), attribute.size());
         lexeme.resize(count);
         attribute.resize(count);
@@ -190,13 +206,26 @@ static TableRows makeTokenRows(const AnalysisResult& result)
     return rows;
 }
 
-// Формує рядки таблиці ідентифікаторів.
-static TableRows makeIdentifierRows(const AnalysisResult& result)
+// Формує рядки таблиці імен. Вид і тип відомі лише після семантичного аналізу.
+static TableRows makeIdentifierRows(const AnalysisResult& result, const SemanticResult* semantic)
 {
     TableRows rows;
-    for (const NamedValue& value : result.identifiers)
-        rows.push_back({"@" + value.code, value.value, std::to_string(value.firstLine),
-                        std::to_string(value.occurrences)});
+    for (std::size_t i = 0; i < result.identifiers.size(); ++i)
+    {
+        const NamedValue& name = result.identifiers[i];
+        std::vector<std::string> row{"@" + name.code, name.value};
+        if (semantic)
+        {
+            const auto type = semantic->declarations[i];
+            const bool program = i == semantic->programName;
+            row.push_back(program && type ? "програма, змінна" : program ? "програма"
+                          : type ? "змінна" : "не оголошено");
+            row.push_back(type ? result.tokens[*type].lexeme : "-");
+        }
+        row.push_back(std::to_string(name.firstLine));
+        row.push_back(std::to_string(name.occurrences));
+        rows.push_back(std::move(row));
+    }
     return rows;
 }
 
@@ -208,33 +237,37 @@ static TableRows makeLiteralRows(const AnalysisResult& result)
     {
         const auto& literal = result.literals[i];
         rows.push_back({"@LIT" + std::to_string(i + 1), std::to_string(literal.offset),
-                        std::to_string(literal.byteLength), literalPreview(result.literalText(i))});
+                        std::to_string(literal.byteLength),
+                        literalPreview(result.literalText(i), literalPreviewWidth)});
     }
     return rows;
 }
 
-// Виводить токени й пов’язані таблиці в переданий потік.
-void writeTables(std::ostream& output, const AnalysisResult& result)
+// Записує таблицю імен. Без семантичного результату показує лише дані лексера.
+void writeNameTable(std::ostream& output, const AnalysisResult& result, const SemanticResult* semantic)
 {
-    const TableRows tokens = makeTokenRows(result);
-    const TableRows identifiers = makeIdentifierRows(result);
-    const TableRows literals = makeLiteralRows(result);
-
-    const std::vector<std::string> tokenHeaders =
-        {"№", "Рядок", "Стовпець", "Лексема", "Лексичний клас", "Код", "Атрибут"};
-    const std::vector<std::string> identifierHeaders =
-        {"Код", "Ім'я ідентифікатора", "Перший рядок", "Входжень"};
-    const std::vector<std::string> literalHeaders =
-        {"Код", "Зміщення, байт", "Довжина, байт", "Перегляд значення"};
-
-    printTable(output, "ТАБЛИЦЯ ЛЕКСЕМ", tokenHeaders, tokens);
-    printTable(output, "ТАБЛИЦЯ ІМЕН", identifierHeaders, identifiers);
-    printTable(output, "ТАБЛИЦЯ ЛІТЕРАЛІВ", literalHeaders, literals);
-    output << "Пул рядків UTF-8: " << result.literalPool.size() << " байт, "
-           << result.literals.size() << " унікальних значень.\n";
+    std::vector<std::string> headers{"Код", "Ім'я"};
+    if (semantic)
+        headers.insert(headers.end(), {"Вид", "Тип"});
+    headers.insert(headers.end(), {"Перший рядок", "Входжень"});
+    printTable(output, "ТАБЛИЦЯ ІМЕН", headers, makeIdentifierRows(result, semantic));
 }
 
-// Записує координати та пояснення лексичних помилок.
+// Записує три таблиці в порядку «лексеми, імена, літерали».
+void writeTables(std::ostream& output, const AnalysisResult& result, const SemanticResult* semantic)
+{
+    printTable(output, "ТАБЛИЦЯ ЛЕКСЕМ",
+               {"№", "Рядок", "Стовпець", "Лексема", "Лексичний клас", "Код", "Атрибут"},
+               makeTokenRows(result));
+    writeNameTable(output, result, semantic);
+    printTable(output, "ТАБЛИЦЯ ЛІТЕРАЛІВ",
+               {"Код", "Зміщення, байт", "Довжина, байт", "Початок значення"},
+               makeLiteralRows(result));
+    output << "Пул рядків UTF-8: " << result.literalPool.size()
+           << " байт. Унікальних літералів: " << result.literals.size() << ".\n";
+}
+
+// Записує лексичні помилки з координатами або повідомлення про їх відсутність.
 void writeDiagnostics(std::ostream& output, const AnalysisResult& result)
 {
     if (result.diagnostics.empty())
@@ -251,11 +284,4 @@ void writeDiagnostics(std::ostream& output, const AnalysisResult& result)
                       << "»: " << item.message << '\n';
         }
     }
-}
-
-// Виводить таблиці й діагностику в консоль.
-void displayResults(const AnalysisResult& result)
-{
-    writeTables(std::cout, result);
-    writeDiagnostics(std::cout, result);
 }

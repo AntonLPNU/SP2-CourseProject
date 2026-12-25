@@ -1,12 +1,15 @@
-// Курсовий проєкт з системного програмування. Транслятор V07.
-// Волос Антон Володимирович, КІ-304. Версія від 01.12.2026.
+// Тема курсового проєкту: «Розробка системних програмних модулів
+// та компонент систем програмування». Транслятор вхідної мови V07.
+// Модуль: семантичний аналізатор, перевірка оголошень, типів і контексту.
+// Автор: Волос Антон Володимирович, група КІ-304.
+// Дата створення: 01.12.2026. Остання зміна: 25.12.2026.
 
 #include "semantics.h"
+#include "results_display.h"
 
 #include <algorithm>
 #include <ostream>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
 
 namespace
@@ -15,7 +18,7 @@ using Index = std::size_t;
 using T = ValueType;
 using K = Kind;
 
-// Перетворює ключове слово типу на внутрішнє значення.
+// Перетворює ключове слово типу на тип значення.
 T declarationType(K kind)
 {
     if (kind == K::Int32) return T::Int32;
@@ -23,13 +26,14 @@ T declarationType(K kind)
     return T::Bool;
 }
 
-// Допускає лише цілі та дійсні операнди для арифметики.
+// Чи є тип числовим.
 bool isNumber(T type) { return type == T::Int32 || type == T::R32; }
 
+// Обходить дерево та записує тип кожного вузла.
 class Checker
 {
 public:
-    // Створює таблиці за кількістю вузлів та імен.
+    // Готує масиви типів і оголошень потрібного розміру.
     Checker(const AnalysisResult& input, const ParseResult& syntax)
         : input_(input), syntax_(syntax)
     {
@@ -37,11 +41,11 @@ public:
         result_.declarations.resize(input.identifiers.size());
     }
 
-    // Прив’язує декларації й обходить дерево від дітей до батьків.
+    // Збирає оголошення, а потім перевіряє тіло програми.
     SemanticResult run()
     {
-        for (Index i = 0; i < input_.identifiers.size(); ++i)
-            names_.emplace(input_.identifiers[i].code, i);
+        // Другим дочірнім вузлом програми є її ім’я.
+        result_.programName = nameIndex(tokenIndex(syntax_.nodes[*syntax_.root].children[1]));
         for (const auto& declaration : syntax_.declarations)
         {
             const Index id = nameIndex(declaration.nameToken);
@@ -53,6 +57,7 @@ public:
         }
 
         // Дерево обходиться знизу догори без рекурсії на стеку C++.
+        // insideLoop означає, що вузол лежить у тілі FOR, finished що дочірні вузли перевірено.
         struct Step { Index node; bool insideLoop; bool finished; };
         std::vector<Step> stack{{syntax_.nodes[*syntax_.root].children.back(), false, false}};
         while (!stack.empty())
@@ -85,11 +90,10 @@ private:
     const AnalysisResult& input_;
     const ParseResult& syntax_;
     SemanticResult result_;
-    std::unordered_map<std::string, Index> names_;
 
-    // Отримує індекс імені за атрибутом токена.
-    Index nameIndex(Index token) const { return names_.at(input_.tokens[token].attribute); }
-    // Знаходить опорний токен для діагностики.
+    // Номер імені в таблиці імен за номером лексеми.
+    Index nameIndex(Index token) const { return input_.tokens[token].tableIndex.value(); }
+    // Перша лексема вузла. Її координати використовує повідомлення.
     Index tokenIndex(Index node) const
     {
         while (!syntax_.nodes[node].rule.empty())
@@ -97,16 +101,15 @@ private:
         return syntax_.nodes[node].token;
     }
 
-    // Реєструє порушення і повертає Invalid для блокування похідних помилок.
+    // Додає повідомлення та повертає Invalid для вузла з помилкою.
     T error(Index index, const char* message)
     {
         const auto& token = input_.tokens[index];
-        const auto name = token.kind == K::Identifier ? input_.identifiers[nameIndex(index)].value : token.lexeme;
-        result_.diagnostics.push_back({token.line, token.column, name, message});
+        result_.diagnostics.push_back({token.line, token.column, tokenText(input_, token), message});
         return T::Invalid;
     }
 
-    // Визначає тип листка і перевіряє допустимість константи.
+    // Визначає тип листка: імені, константи або рядка.
     T atom(Index index)
     {
         const auto& token = input_.tokens[index];
@@ -135,16 +138,22 @@ private:
         }
     }
 
-    // Отримує тип токена або раніше перевіреного піддерева.
+    // Повідомляє про 2147483648 без мінуса. Дужки пропускає, щоб назвати саме число.
+    T intOutOfRange(Index node)
+    {
+        while (syntax_.nodes[node].role == SyntaxRole::Group)
+            node = syntax_.nodes[node].children[1];
+        return error(tokenIndex(node), "Ціла константа поза діапазоном INT32");
+    }
+
+    // Остаточний тип вузла, який використовується як операнд.
     T resolved(Index node)
     {
         const T type = result_.types[node];
-        if (type == T::IntMinMagnitude)
-            return error(tokenIndex(node), "Ціла константа поза діапазоном INT32");
-        return type;
+        return type == T::IntMinMagnitude ? intOutOfRange(node) : type;
     }
 
-    // Перевіряє ланцюжок префіксів, включно з мінімальним INT32.
+    // Застосовує унарні знаки справа наліво.
     T unary(const std::vector<Index>& parts)
     {
         T current = result_.types[parts.back()];
@@ -157,14 +166,14 @@ private:
             if (current == T::IntMinMagnitude && kind == K::Subtract)
                 current = T::Int32;
             else if (current == T::IntMinMagnitude)
-                return error(tokenIndex(parts.back()), "Ціла константа поза діапазоном INT32");
+                return intOutOfRange(parts.back());
             else if (kind == K::LogicalNot ? current != T::Bool : !isNumber(current))
                 return error(op, kind == K::LogicalNot ? "Оператор !! потребує BOOL" : "Унарний знак потребує числа");
         }
         return current;
     }
 
-    // Визначає сумісність двох операндів і тип результату.
+    // Перевіряє типи двох операндів і визначає тип результату.
     T binaryOperation(Index op, T left, T right)
     {
         if (left == T::Invalid || right == T::Invalid)
@@ -189,7 +198,7 @@ private:
         }
     }
 
-    // Проходить послідовність операцій одного рівня зліва направо.
+    // Перевіряє ланцюжок операцій одного пріоритету зліва направо.
     T binary(const std::vector<Index>& parts)
     {
         T left = resolved(parts.front());
@@ -198,7 +207,7 @@ private:
         return left;
     }
 
-    // Зіставляє тип вузла з вимогами контексту.
+    // Вимагає точного типу вузла. Уже показану помилку не повторює.
     void require(Index node, T expected, const char* message)
     {
         const T got = resolved(node);
@@ -206,7 +215,7 @@ private:
             error(tokenIndex(node), message);
     }
 
-    // Перевіряє роль вузла та допустимість BREAK у поточному тілі.
+    // Застосовує правило, яке відповідає ролі вузла.
     T checkNode(Index index, bool insideLoop)
     {
         const auto& node = syntax_.nodes[index];
@@ -250,26 +259,16 @@ private:
 };
 }
 
-// Запускає перевірку для синтаксично коректної програми.
+// Запускає семантичний аналіз дерева.
 SemanticResult checkSemantics(const AnalysisResult& input, const ParseResult& syntax)
 {
     return Checker(input, syntax).run();
 }
 
-// Друкує повідомлення з координатами й лексемою.
+// Записує семантичні помилки.
 void writeSemanticDiagnostics(std::ostream& out, const SemanticResult& semantic)
 {
     for (const auto& item : semantic.diagnostics)
         out << "Семантична помилка. Рядок " << item.line << ", стовпець " << item.column
             << ". " << item.message << ". Лексема «" << item.lexeme << "».\n";
-}
-
-// Показує типи та місця оголошення змінних.
-void writeDeclaredNames(std::ostream& out, const AnalysisResult& input, const SemanticResult& semantic)
-{
-    out << "\n=== ТИПИ ОГОЛОШЕНИХ ЗМІННИХ ===\n";
-    for (std::size_t i = 0; i < input.identifiers.size(); ++i)
-        if (const auto declaration = semantic.declarations[i])
-            out << input.identifiers[i].code << "  " << input.identifiers[i].value << "  "
-                << input.tokens[*declaration].lexeme << "  рядок " << input.tokens[*declaration].line << '\n';
 }

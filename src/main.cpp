@@ -1,5 +1,8 @@
-// Курсовий проєкт з системного програмування. Транслятор V07.
-// Волос Антон Володимирович, КІ-304. Версія від 01.12.2026.
+// Тема курсового проєкту: «Розробка системних програмних модулів
+// та компонент систем програмування». Транслятор вхідної мови V07.
+// Модуль: точка входу, командний рядок і послідовність фаз.
+// Автор: Волос Антон Володимирович, група КІ-304.
+// Дата створення: 01.12.2026. Остання зміна: 25.12.2026.
 
 #define NOMINMAX
 #include <Windows.h>
@@ -37,6 +40,7 @@ static std::string readInputFile(const std::filesystem::path& path)
 
 namespace fs = std::filesystem;
 
+// Шляхи до всіх файлів одного запуску.
 struct OutputPaths
 {
     fs::path token, diagnostic, tree, build, executable, namedExecutable, lock;
@@ -56,8 +60,10 @@ static OutputPaths makeOutputPaths(const fs::path& input, fs::path selected)
     if (name.empty() || name.back() == L'.' || name.back() == L' ' ||
         name.find_first_of(L"<>:\"/\\|?*") != std::wstring::npos)
         throw std::runtime_error("Некоректне базове ім’я результату.");
-    const fs::path parent = fs::canonical(absolute.parent_path());
-    if (!fs::is_directory(parent))
+    // Варіант із кодом помилки не кидає системного винятку для неіснуючої папки.
+    std::error_code missing;
+    const fs::path parent = fs::canonical(absolute.parent_path(), missing);
+    if (missing || !fs::is_directory(parent))
         throw std::runtime_error("Виберіть наявну папку для результатів.");
     const fs::path build = parent / (name + L"_V07");
     const fs::path namedExecutable = build / (name + L".exe");
@@ -67,10 +73,12 @@ static OutputPaths makeOutputPaths(const fs::path& input, fs::path selected)
             parent / (name + L".v07.lock")};
 }
 
+// Файл-замок. Не дає двом запускам одночасно писати ті самі результати.
+// Windows видаляє його після закриття дескриптора.
 class OutputLock
 {
 public:
-    // Блокує одночасне використання тієї самої бази результатів.
+    // Створює замок або повідомляє, що результати зайняті.
     explicit OutputLock(const fs::path& path)
         : handle_(CreateFileW(path.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW,
                               FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr))
@@ -80,14 +88,14 @@ public:
     }
     OutputLock(const OutputLock&) = delete;
     OutputLock& operator=(const OutputLock&) = delete;
-    // Звільняє блокування також під час виходу через виняток.
+    // Звільняє замок.
     ~OutputLock() { CloseHandle(handle_); }
 
 private:
     HANDLE handle_;
 };
 
-// Перевіряє збіги з входом перед очищенням попередніх результатів.
+// Видаляє результати попереднього запуску. Чужі файли та вхідний файл не чіпає.
 static void clearPreviousResults(const fs::path& input, const OutputPaths& output)
 {
     const std::array paths{output.token, output.diagnostic, output.tree};
@@ -112,7 +120,7 @@ static void clearPreviousResults(const fs::path& input, const OutputPaths& outpu
         fs::remove(path);
 }
 
-// Записує результати доступних фаз і причину пропуску наступних.
+// Зберігає таблиці, діагностики й дерево. Нульовий вказівник означає пропущену фазу.
 static void saveResults(const OutputPaths& output, const AnalysisResult& result,
                         const ParseResult* syntax, const SemanticResult* semantic)
 {
@@ -122,9 +130,7 @@ static void saveResults(const OutputPaths& output, const AnalysisResult& result,
     if (!tokens || !diagnostics || !tree)
         throw std::runtime_error("Не вдалося відкрити файли для запису результатів.");
 
-    writeTables(tokens, result);
-    if (semantic)
-        writeDeclaredNames(tokens, result, *semantic);
+    writeTables(tokens, result, semantic);
     writeDiagnostics(diagnostics, result);
     writeSyntaxDiagnostics(diagnostics, syntax);
     if (semantic)
@@ -145,10 +151,9 @@ static void saveResults(const OutputPaths& output, const AnalysisResult& result,
     tree.close();
     if (!tokens || !diagnostics || !tree)
         throw std::runtime_error("Не вдалося зберегти результати аналізу.");
-
 }
 
-// Показує параметри, типові значення й сумісні форми виклику.
+// Показує довідку з командного рядка.
 static void printUsage()
 {
     std::cout << "Використання: V07Translator.exe [--short | --full] "
@@ -162,6 +167,7 @@ static void printUsage()
                  "Сумісні форми: --release, --debug і шлях без --input.\n";
 }
 
+// Розібрані параметри командного рядка.
 struct CommandOptions
 {
     fs::path input;
@@ -170,7 +176,7 @@ struct CommandOptions
     bool help = false;
 };
 
-// Розбирає параметри та відхиляє конфліктні опції.
+// Розбирає параметри. Помилкові або повторені параметри відхиляє.
 static CommandOptions parseOptions(int argc, wchar_t* argv[])
 {
     CommandOptions options;
@@ -230,14 +236,14 @@ static fs::path promptPath(const char* message)
     return text;
 }
 
-// Перевіряє придатність файла як джерела V07.
+// Чи є шлях наявним файлом із розширенням .v07.
 static bool isInputFile(const fs::path& file)
 {
     std::error_code error;
     return _wcsicmp(file.extension().c_str(), L".v07") == 0 && fs::is_regular_file(file, error);
 }
 
-// Повідомляє про успіх фази або кількість знайдених помилок.
+// Показує в консолі підсумок однієї фази.
 static void printStatus(const char* phase, std::size_t errors)
 {
     std::cout << phase;
@@ -247,7 +253,7 @@ static void printStatus(const char* phase, std::size_t errors)
         std::cout << ": помилок " << errors << ".\n";
 }
 
-// Дописує результат генерації або збірки до діагностик.
+// Дописує підсумок генерації або збірки у файл діагностик.
 static void recordBuild(const fs::path& diagnostic, const char* phase,
                         bool success, const std::string& detail = {})
 {
@@ -261,7 +267,7 @@ static void recordBuild(const fs::path& diagnostic, const char* phase,
         throw std::runtime_error("Не вдалося доповнити файл діагностик.");
 }
 
-// Керує фазами й повертає код першого невдалого етапу.
+// Виконує фази по черзі. Помилка фази зупиняє запуск із власним кодом завершення.
 int wmain(int argc, wchar_t* argv[])
 {
     // Вивід UTF-8 не залежить від системної мовної локалі Windows.
@@ -329,7 +335,7 @@ int wmain(int argc, wchar_t* argv[])
         const SemanticResult semantic = checkSemantics(result, syntax);
         printStatus("Семантичний аналіз", semantic.diagnostics.size());
         if (verbose)
-            writeDeclaredNames(std::cout, result, semantic);
+            writeNameTable(std::cout, result, &semantic);
         if (!semantic.diagnostics.empty())
             writeSemanticDiagnostics(std::cout, semantic);
         saveResults(paths, result, &syntax, &semantic);
@@ -391,6 +397,13 @@ int wmain(int argc, wchar_t* argv[])
         if (verbose)
             std::cout << "Виконуваний файл: " << paths.executable.u8string() << '\n';
         return 0;
+    }
+    catch (const fs::filesystem_error& error)
+    {
+        // Системний текст винятку має кодування Windows, тому показуємо шлях і код.
+        std::cerr << "Помилка доступу до файла: " << error.path1().u8string()
+                  << " (код " << error.code().value() << ")\n";
+        return 1;
     }
     catch (const std::exception& error)
     {
